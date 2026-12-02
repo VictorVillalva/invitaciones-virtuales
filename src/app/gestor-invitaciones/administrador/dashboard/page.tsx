@@ -3,11 +3,12 @@ import AppSidebarHeader from "@/components/components-admin/app-sidebar-header";
 import CardData from "@/components/components-admin/card-data";
 import { columnasInvitados } from "@/components/components-admin/datatable/columns";
 import { DataTable } from "@/components/components-admin/datatable/datatable";
+import { useAdminGuests, type Invitado } from "@/hooks/useAdminGuests";
 import { useUserData } from "@/hooks/useProvider";
-import api from "@/lib/api";
 import { BreadcrumbItem } from "@/types";
 import { User, Users } from "lucide-react";
-import React, { useEffect, useState } from "react";
+import React from "react";
+
 const breadcrumbs: BreadcrumbItem[] = [
   {
     title: "Dashboard",
@@ -15,47 +16,11 @@ const breadcrumbs: BreadcrumbItem[] = [
   },
 ];
 
-export type Invitado = {
-  id: string;
-  name: string;
-  hasConfirmed: boolean;
-  invitationQty: number;
-  kidsNo: number;
-  adultsNo: number;
-  phoneNumber: string;
-  message: string;
-};
+export type { Invitado };
 
 export default function Dashboard() {
-  const [data, setData] = useState<Invitado[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data, loading, accessDenied, errorMessage } = useAdminGuests();
   const user = useUserData();
-
-  useEffect(() => {
-    async function fetchData() {
-      const userDataStr = localStorage.getItem("userData");
-      let uuid = "";
-      if (userDataStr) {
-        const userData = JSON.parse(userDataStr);
-        uuid = userData.uuid;
-      }
-      if (!uuid) {
-        setLoading(false);
-        return; // No hay uuid, puedes mostrar un error o redirigir
-      }
-      try {
-        const res = await api.get(`/api/guests/invitation/${uuid}`);
-        const guestList = res.data.data.guestList; // <- Aquí están todos los invitados
-        setData(guestList); // ¡Esto es lo que pasas como prop!
-      } catch (error) {
-        console.error(error);
-        setData([]);
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchData();
-  }, []);
 
   if (loading)
     return (
@@ -63,7 +28,6 @@ export default function Dashboard() {
         Cargando...
       </div>
     );
-
 
   const resumen = data.reduce(
     (acc, invitado) => {
@@ -78,10 +42,10 @@ export default function Dashboard() {
   );
 
   const formatDate = (dateString?: string): string => {
-    if (!dateString) return ""; // o podrías devolver "Sin fecha"
+    if (!dateString) return "";
 
     const date = new Date(dateString);
-    if (isNaN(date.getTime())) return ""; // protege si viene algo inválido
+    if (isNaN(date.getTime())) return "";
 
     return date.toLocaleDateString("es-MX", {
       day: "2-digit",
@@ -118,6 +82,14 @@ export default function Dashboard() {
             </div>
           </div>
         </div>
+        {(accessDenied || errorMessage) && (
+          <div
+            role="alert"
+            className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          >
+            {errorMessage}
+          </div>
+        )}
         <div className="flex flex-col lg:flex-row gap-4">
           <CardData icon={<User size={16} />} title="Adultos Confirmados" data={resumen.adultos} />
           <CardData icon={<User size={16} />} title="Menores Confirmados" data={resumen.ninos} />

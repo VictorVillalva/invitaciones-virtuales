@@ -1,16 +1,38 @@
-import { UserData } from "@/context/UserContext";
-import { useState, useEffect } from "react";
+import {
+  ADMIN_USER_STORAGE_KEY,
+  getCachedStoredUserDataSnapshot,
+  onSessionCleared,
+  onSessionPersisted,
+  type StoredUserData,
+} from "@/lib/auth/session";
+import { useSyncExternalStore } from "react";
 
-export function useUserData(): UserData | null {
-    const [user, setUser] = useState<UserData | null>(null);
+function subscribeUserData(onStoreChange: () => void): () => void {
+  const unsubClear = onSessionCleared(onStoreChange);
+  const unsubPersist = onSessionPersisted(onStoreChange);
 
-    useEffect(() => {
-        // Esto solo se ejecuta en el cliente
-        const saved = localStorage.getItem("userData");
-        if (saved) {
-            setUser(JSON.parse(saved));
-        }
-    }, []);
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === ADMIN_USER_STORAGE_KEY || event.key === null) {
+      onStoreChange();
+    }
+  };
 
-    return user;
+  window.addEventListener("storage", handleStorage);
+  return () => {
+    unsubClear();
+    unsubPersist();
+    window.removeEventListener("storage", handleStorage);
+  };
+}
+
+function getServerUserDataSnapshot(): StoredUserData | null {
+  return null;
+}
+
+export function useUserData(): StoredUserData | null {
+  return useSyncExternalStore(
+    subscribeUserData,
+    getCachedStoredUserDataSnapshot,
+    getServerUserDataSnapshot
+  );
 }

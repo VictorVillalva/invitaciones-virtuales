@@ -23,6 +23,8 @@ export default function ConfirmacionWhatsapp({
     messageText = "¡Hola! Quisiera confirmar mi asistencia al evento.",
 }: ConfirmacionWhatsappProps) {
     const encodedMessage = encodeURIComponent(messageText);
+    const safePhone = (phone ?? "").replace(/[^0-9]/g, "");
+    const whatsappHref = `https://wa.me/${safePhone}?text=${encodedMessage}`;
 
     return (
         <div className="flex flex-col gap-12 w-full">
@@ -30,7 +32,14 @@ export default function ConfirmacionWhatsapp({
                 <p className={`${classNameTitle} text-[40px]`}>{title}</p>
                 <p className={`${classNameMessage} text-2xl`}>{message}</p>
             </div>
-            <Link className={`${classNameButton} flex flex-row items-center justify-center gap-1 px-3 py-2`} href={`https://wa.me/${phone}?text=${encodedMessage}`} target="_blank">{buttonText} <ArrowUpRight size={16} /></Link>
+            <Link
+                className={`${classNameButton} flex flex-row items-center justify-center gap-1 px-3 py-2`}
+                href={whatsappHref}
+                target="_blank"
+                rel="noopener noreferrer"
+            >
+                {buttonText} <ArrowUpRight size={16} />
+            </Link>
         </div>
     )
 }

@@ -1,9 +1,113 @@
 import { InputSearchProps } from "@/types";
 import { AxiosError } from "axios";
 import { useEffect, useRef, useState } from "react";
+import { z } from "zod";
 
-//Solo extraigo de types la constate query -> {query}: Pick<InputSearchProps, "query">
-export const useSearch = ({query, setQuery, selectSong, searchSong, songs}:InputSearchProps) => {
+const SEARCH_CACHE_PREFIX = "spotify_search_cache:";
+const CACHE_TTL_MS = 10 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 20;
+const MAX_ENTRY_BYTES = 32_768;
+
+const cachedSearchEntrySchema = z.object({
+    timestamp: z.number().finite(),
+    count: z.number().int().min(0),
+});
+
+function getCacheKey(term: string): string {
+    return `${SEARCH_CACHE_PREFIX}${term.trim().toLowerCase()}`;
+}
+
+function sweepSearchCache(now: number): void {
+    if (typeof window === "undefined") return;
+    try {
+        const entries: { key: string; timestamp: number }[] = [];
+        for (let i = 0; i < localStorage.length; i += 1) {
+            const key = localStorage.key(i);
+            if (!key || !key.startsWith(SEARCH_CACHE_PREFIX)) continue;
+            const raw = localStorage.getItem(key);
+            if (!raw) {
+                localStorage.removeItem(key);
+                continue;
+            }
+            try {
+                const parsed = cachedSearchEntrySchema.safeParse(JSON.parse(raw));
+                if (!parsed.success || now - parsed.data.timestamp > CACHE_TTL_MS) {
+                    localStorage.removeItem(key);
+                } else {
+                    entries.push({ key, timestamp: parsed.data.timestamp });
+                }
+            } catch {
+                localStorage.removeItem(key);
+            }
+        }
+        if (entries.length >= MAX_CACHE_ENTRIES) {
+            entries.sort((a, b) => a.timestamp - b.timestamp);
+            const toDelete = entries.length - MAX_CACHE_ENTRIES + 1;
+            for (let i = 0; i < toDelete; i += 1) {
+                localStorage.removeItem(entries[i].key);
+            }
+        }
+    } catch {
+        // Ignora fallos de acceso a almacenamiento
+    }
+}
+
+export function readBoundedSearchCache(term: string, now = Date.now()): boolean {
+    if (typeof window === "undefined") return false;
+    const key = getCacheKey(term);
+    try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return false;
+        const parsed = cachedSearchEntrySchema.safeParse(JSON.parse(raw));
+        if (!parsed.success || now - parsed.data.timestamp > CACHE_TTL_MS) {
+            localStorage.removeItem(key);
+            return false;
+        }
+        return true;
+    } catch {
+        try {
+            localStorage.removeItem(key);
+        } catch {
+            // Ignora
+        }
+        return false;
+    }
+}
+
+export function writeBoundedSearchCache(
+    term: string,
+    count: number,
+    now = Date.now()
+): void {
+    if (typeof window === "undefined") return;
+    const key = getCacheKey(term);
+    const payload = JSON.stringify({ timestamp: now, count });
+    const byteLength =
+        typeof TextEncoder !== "undefined"
+            ? new TextEncoder().encode(key).length +
+              new TextEncoder().encode(payload).length
+            : key.length + payload.length;
+    if (byteLength > MAX_ENTRY_BYTES) return;
+
+    sweepSearchCache(now);
+    try {
+        localStorage.setItem(key, payload);
+    } catch {
+        // QuotaExceededError o almacenamiento deshabilitado: limpiar caché propia e ignorar
+        try {
+            for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+                const k = localStorage.key(i);
+                if (k && k.startsWith(SEARCH_CACHE_PREFIX)) {
+                    localStorage.removeItem(k);
+                }
+            }
+        } catch {
+            // Ignora
+        }
+    }
+}
+
+export const useSearch = ({ query, setQuery, selectSong, searchSong, songs }: InputSearchProps) => {
     const [showResults, setShowResults] = useState<boolean>(false);
     const [debouncedQuery, setDebouncedQuery] = useState<string>(query);
     const [isFetching, setIsFetching] = useState<boolean>(false);
@@ -22,14 +126,18 @@ export const useSearch = ({query, setQuery, selectSong, searchSong, songs}:Input
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, []);
 
-    // Efecto para manejar el debounce del input
+    // Efecto para manejar el debounce del input y mostrar caché vigente sin setState síncrono en el efecto de búsqueda
     useEffect(() => {
         const timer = setTimeout(() => {
             setDebouncedQuery(query);
+            const trimmed = query.trim();
+            if (trimmed !== "" && readBoundedSearchCache(trimmed) && songs.length > 0) {
+                setShowResults(true);
+            }
         }, 100);
 
         return () => clearTimeout(timer);
-    }, [query]);
+    }, [query, songs.length]);
 
     // Efecto para realizar la búsqueda cuando cambia debouncedQuery
     useEffect(() => {
@@ -38,45 +146,43 @@ export const useSearch = ({query, setQuery, selectSong, searchSong, songs}:Input
             return;
         }
 
-        if (debouncedQuery.trim() === "") {
+        const trimmed = debouncedQuery.trim();
+        if (trimmed === "") {
             return;
         }
 
-        // Verificar si los resultados están en localStorage
-        const cachedResults = localStorage.getItem(debouncedQuery);
-        if (cachedResults) {
-            // Usar los resultados almacenados si existen
-            setShowResults(true);
+        if (readBoundedSearchCache(trimmed) && songs.length > 0) {
             return;
         }
 
         if (isFetching) return;
 
-        // Realizar la búsqueda solo si no hay resultados en cache
+        let active = true;
         const doSearch = async () => {
             setIsFetching(true);
             try {
-                await searchSong(debouncedQuery);
-                if (debouncedQuery.trim() !== "") {
-                    setShowResults(true);
-                }
-                // Guardar los resultados en localStorage
-                localStorage.setItem(debouncedQuery, JSON.stringify(songs));
+                await searchSong(trimmed);
+                if (!active) return;
+                setShowResults(true);
+                writeBoundedSearchCache(trimmed, songs.length);
             } catch (error) {
-                // Manejar el error de rate limiting (429)
+                if (!active) return;
                 const err = error as AxiosError;
                 if (err.response?.status === 429) {
                     console.error("Límite de solicitudes alcanzado. Intenta nuevamente en unos segundos.");
                 } else {
-                    console.error("Error de búsqueda:", error);
+                    console.error("Error al realizar la búsqueda de canciones.");
                 }
             } finally {
-                setIsFetching(false);
+                if (active) setIsFetching(false);
             }
         };
 
         doSearch();
-    }, [debouncedQuery, searchSong, isFetching, songs]);
+        return () => {
+            active = false;
+        };
+    }, [debouncedQuery, searchSong, isFetching, songs.length]);
 
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         setQuery(e.target.value);
@@ -100,6 +206,5 @@ export const useSearch = ({query, setQuery, selectSong, searchSong, songs}:Input
         handleInputChange,
         handleSelectSong,
         handleFocus,
-    }
-
-}
+    };
+};

@@ -1,20 +1,28 @@
 'use client'
-import { useEffect, useState, useCallback } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
-export function useIsMobile(breakpoint = 767){
-    const [isMobile, setIsMobile] = useState(true);
+function subscribeResize(callback: () => void) {
+    window.addEventListener("resize", callback);
+    return () => window.removeEventListener("resize", callback);
+}
 
-    const handleResize = useCallback(() => {
-        setIsMobile(window.innerWidth <= breakpoint)
-    }, [breakpoint]);
+function getServerSnapshot() {
+    return true;
+}
 
-    useEffect(() => {
-        handleResize();
-        window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
-    }, [breakpoint, handleResize]);
+export function useIsMobile(breakpoint = 767) {
+    const getSnapshot = useCallback(
+        () => window.innerWidth <= breakpoint,
+        [breakpoint]
+    );
 
-    return{
-        isMobile
-    }
+    const isMobile = useSyncExternalStore(
+        subscribeResize,
+        getSnapshot,
+        getServerSnapshot
+    );
+
+    return {
+        isMobile,
+    };
 }

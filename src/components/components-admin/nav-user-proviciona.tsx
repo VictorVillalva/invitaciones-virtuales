@@ -15,9 +15,8 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
+import { useUser } from "@/context/UserContext";
 import { DotsHorizontalIcon } from "@radix-ui/react-icons";
-
-import Cookies from "js-cookie";
 import { LogOut } from "lucide-react";
 import { useRouter } from "next/navigation";
 
@@ -39,13 +38,11 @@ export default function NavUserProvisional({
   };
 }) {
   const { isMobile } = useSidebar();
-
+  const { logout } = useUser();
   const router = useRouter();
 
   const handleLogout = () => {
-    Cookies.remove("token"); // Borra la cookie del token
-    localStorage.removeItem("userData");
-    router.push("/gestor-invitaciones/login"); // Redirige a login
+    logout({ navigate: router.replace });
   };
 
   return (

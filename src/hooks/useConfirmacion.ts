@@ -3,16 +3,23 @@ import type { Guest, GuestWhatsapp } from "@/types";
 import axios from "axios";
 import { ParamValue } from "next/dist/server/request/params";
 import { useEffect, useState } from "react";
+
 /**
- * Hook para manejar la lógica de confirmación de asistencia.
+ * Hook para manejar la lógica de confirmación de asistencia vía BFF (/api/rsvp/[code]).
  */
 interface ConfirmacionProps {
     params: ParamValue;
     datos: Guest
 }
 
+function buildRsvpEndpoint(code: ParamValue): string {
+    const normalized = Array.isArray(code) ? code[0] : code;
+    return `/api/rsvp/${encodeURIComponent(String(normalized ?? ""))}`;
+}
+
 export const useConfirmacion = ({ params, datos }: ConfirmacionProps) => {
-    const [hasKids, setHasKids] = useState(false);
+    const normalizedCode = Array.isArray(params) ? (params[0] ?? "") : String(params ?? "");
+    const hasKids = datos?.hasKids === true;
     const [selectedOption, setSelectedOption] = useState("");
     const [selectedKidsOption, setSelectedKidsOption] = useState("")
     const [message, setMessage] = useState("");
@@ -20,25 +27,18 @@ export const useConfirmacion = ({ params, datos }: ConfirmacionProps) => {
     const [headerError, setHeaderError] = useState("");
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isModalConfirmationOpen, setIsModalConfirmationOpen] = useState(false);
-    const [isSubmitted, setIsSubmitted] = useState(false); // Nuevo estado para controlar si los datos han sido enviados
+    const [submittedForCode, setSubmittedForCode] = useState<string | null>(null);
+    const isSubmitted = datos?.hasConfirmed === true || submittedForCode === normalizedCode;
     const [localDatos, setLocalDatos] = useState(datos);
 
-    // ---- Se desactivo por que ya no se usaron los checkboxs ----
-    // const handleValueChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    //     setSelectedOption(e.target.value);
-    //     setError(""); // Limpiar el mensaje de error cuando se selecciona una opción
-    // };
-
-    // Función de manejo que se pasa como prop al hijo
     const handleSelectChange = (value: string) => {
-        setSelectedOption(value);  // Actualiza el valor seleccionado
+        setSelectedOption(value);
     };
 
     const handleSelectKidsChange = (value: string) => {
-        setSelectedKidsOption(value);  // Actualiza el valor seleccionado
+        setSelectedKidsOption(value);
     };
 
-    // const { width, height } = useWindowSize();
     const handleMessageChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
         setMessage(e.target.value);
     };
@@ -76,61 +76,39 @@ export const useConfirmacion = ({ params, datos }: ConfirmacionProps) => {
             return;
         }
 
-        // 4) Payload para backend
+        // 4) Payload para BFF interno (el servidor deriva hasConfirmed y valida contra backend)
         const payload = {
             adultsNo,
             kidsNo,
             message,
-            // si tu backend deduce hasConfirmed, omítelo; si no:
-            hasConfirmed: total > 0,
         };
 
         try {
-            const token = process.env.NEXT_PUBLIC_TOKEN_ACCESS_API;
-            const urlApi = process.env.NEXT_PUBLIC_BACKEND_URL;
+            await axios.post(buildRsvpEndpoint(params), payload, {
+                timeout: 10_000,
+            });
 
-            // 5) **Actualiza UI al instante** (optimista)
-            setIsSubmitted(true);
+            // 5) Actualiza UI únicamente después de confirmar éxito del BFF (remediación DIAG-004)
+            setSubmittedForCode(normalizedCode);
             setLocalDatos(prev => ({
                 ...prev,
                 ...payload,
+                hasConfirmed: total > 0,
             }));
 
-            // modal según asista/no asista
             if (total > 0) {
-                setIsModalConfirmationOpen(true); // modal "¡confirmaste!"
+                setIsModalConfirmationOpen(true);
             } else {
-                // 0/0: no asiste → usa el modal de "lamentamos..."
                 setHeaderError("Lamentamos que no puedas asistir");
                 setError("Gracias por confirmarlo. Ojalá podamos coincidir en otra ocasión.");
                 setIsModalOpen(true);
             }
-
-            // 6) Llama al backend
-            await axios.post(
-                `${urlApi}/api/guests/confirm-assistance/${params}`,
-                payload,
-                {
-                    headers: {
-                        // según tu API tal vez requiere 'Bearer ':
-                        Authorization: `${token}`, // o `Bearer ${token}`
-                    },
-                }
-            );
-
-            // Si usas Server Components y quieres refrescar datos del server:
-            // router.refresh();
-
-        } catch (err) {
-            console.error("Error:", err);
-            // Reacción de error
+        } catch {
+            setSubmittedForCode(null);
+            setIsModalConfirmationOpen(false);
             setHeaderError("Ocurrió un error");
             setError("Ocurrió un error al enviar la confirmación. Intenta de nuevo.");
             setIsModalOpen(true);
-
-            // (Opcional) revertir UI si quieres
-            // setIsSubmitted(false);
-            // setLocalDatos(datos);
         }
     };
 
@@ -138,22 +116,6 @@ export const useConfirmacion = ({ params, datos }: ConfirmacionProps) => {
         setIsModalOpen(false);
         setIsModalConfirmationOpen(false)
     };
-
-    useEffect(() => {
-        if (datos?.hasKids === true) {
-            setHasKids(true);
-        } else {
-            setHasKids(false);
-        }
-    }, [datos?.hasKids]);
-
-    useEffect(() => {
-        if (datos?.hasConfirmed === true) {
-            setIsSubmitted(true);
-        } else {
-            setIsSubmitted(false);
-        }
-    }, [datos?.hasConfirmed]);
 
     return {
         hasKids,
@@ -175,8 +137,9 @@ export const useConfirmacion = ({ params, datos }: ConfirmacionProps) => {
 }
 
 export const useConfirmacionPamela = ({ params, datos }: ConfirmacionProps) => {
-    const [hasKids, setHasKids] = useState(false);
-    const [hasAdults, setHasAdults] = useState(false);
+    const normalizedCode = Array.isArray(params) ? (params[0] ?? "") : String(params ?? "");
+    const hasKids = datos?.hasKids === true;
+    const hasAdults = (datos?.adultsNo ?? 0) > 0;
     const [selectedOption, setSelectedOption] = useState("");
     const [selectedKidsOption, setSelectedKidsOption] = useState("")
     const [message, setMessage] = useState("");
@@ -184,25 +147,18 @@ export const useConfirmacionPamela = ({ params, datos }: ConfirmacionProps) => {
     const [headerError, setHeaderError] = useState("");
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isModalConfirmationOpen, setIsModalConfirmationOpen] = useState(false);
-    const [isSubmitted, setIsSubmitted] = useState(false); // Nuevo estado para controlar si los datos han sido enviados
+    const [submittedForCode, setSubmittedForCode] = useState<string | null>(null);
+    const isSubmitted = datos?.hasConfirmed === true || submittedForCode === normalizedCode;
     const [localDatos, setLocalDatos] = useState(datos);
 
-    // ---- Se desactivo por que ya no se usaron los checkboxs ----
-    // const handleValueChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    //     setSelectedOption(e.target.value);
-    //     setError(""); // Limpiar el mensaje de error cuando se selecciona una opción
-    // };
-
-    // Función de manejo que se pasa como prop al hijo
     const handleSelectChange = (value: string) => {
-        setSelectedOption(value);  // Actualiza el valor seleccionado
+        setSelectedOption(value);
     };
 
     const handleSelectKidsChange = (value: string) => {
-        setSelectedKidsOption(value);  // Actualiza el valor seleccionado
+        setSelectedKidsOption(value);
     };
 
-    // const { width, height } = useWindowSize();
     const handleMessageChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
         setMessage(e.target.value);
     };
@@ -211,21 +167,19 @@ export const useConfirmacionPamela = ({ params, datos }: ConfirmacionProps) => {
         e.preventDefault();
 
         // 1) Normaliza números
-        const adultsNo = hasAdults ? (Number(selectedOption) || 0) : 0;
+        const adultsNo = Number(selectedOption) || 0;
         const kidsNo = hasKids ? (Number(selectedKidsOption) || 0) : 0;
         const total = adultsNo + kidsNo;
 
-        // 2) Validaciones de selects
+        // 2) Validaciones de selects según combinaciones
         if (hasAdults && hasKids) {
-            // Caso 1: hay adultos y niños → validar ambos
             if (selectedOption === "" || selectedKidsOption === "") {
                 setHeaderError("Olvidaste confirmar");
-                setError("*Por favor, selecciona una opción para adultos y menores.");
+                setError("Por favor, selecciona una opción para adultos y menores.");
                 setIsModalOpen(true);
                 return;
             }
         } else if (hasAdults && !hasKids) {
-            // Caso 2: solo adultos
             if (selectedOption === "") {
                 setHeaderError("Olvidaste confirmar");
                 setError("Por favor, selecciona una de las opciones permitidas para adultos.");
@@ -233,7 +187,6 @@ export const useConfirmacionPamela = ({ params, datos }: ConfirmacionProps) => {
                 return;
             }
         } else if (!hasAdults && hasKids) {
-            // Caso 3: solo niños
             if (selectedKidsOption === "") {
                 setHeaderError("Olvidaste confirmar");
                 setError("Por favor, selecciona una de las opciones permitidas para menores.");
@@ -250,61 +203,39 @@ export const useConfirmacionPamela = ({ params, datos }: ConfirmacionProps) => {
             return;
         }
 
-        // 4) Payload para backend
+        // 4) Payload para BFF interno
         const payload = {
             adultsNo,
             kidsNo,
             message,
-            // si tu backend deduce hasConfirmed, omítelo; si no:
-            hasConfirmed: total > 0,
         };
 
         try {
-            const token = process.env.NEXT_PUBLIC_TOKEN_ACCESS_API;
-            const urlApi = process.env.NEXT_PUBLIC_BACKEND_URL;
+            await axios.post(buildRsvpEndpoint(params), payload, {
+                timeout: 10_000,
+            });
 
-            // 5) **Actualiza UI al instante** (optimista)
-            setIsSubmitted(true);
+            // 5) Actualiza UI únicamente después de confirmar éxito del BFF (remediación DIAG-004)
+            setSubmittedForCode(normalizedCode);
             setLocalDatos(prev => ({
                 ...prev,
                 ...payload,
+                hasConfirmed: total > 0,
             }));
 
-            // modal según asista/no asista
             if (total > 0) {
-                setIsModalConfirmationOpen(true); // modal "¡confirmaste!"
+                setIsModalConfirmationOpen(true);
             } else {
-                // 0/0: no asiste → usa el modal de "lamentamos..."
                 setHeaderError("Lamentamos que no puedas asistir");
                 setError("Gracias por confirmarlo. Ojalá podamos coincidir en otra ocasión.");
                 setIsModalOpen(true);
             }
-
-            // 6) Llama al backend
-            await axios.post(
-                `${urlApi}/api/guests/confirm-assistance/${params}`,
-                payload,
-                {
-                    headers: {
-                        // según tu API tal vez requiere 'Bearer ':
-                        Authorization: `${token}`, // o `Bearer ${token}`
-                    },
-                }
-            );
-
-            // Si usas Server Components y quieres refrescar datos del server:
-            // router.refresh();
-
-        } catch (err) {
-            console.error("Error:", err);
-            // Reacción de error
+        } catch {
+            setSubmittedForCode(null);
+            setIsModalConfirmationOpen(false);
             setHeaderError("Ocurrió un error");
             setError("Ocurrió un error al enviar la confirmación. Intenta de nuevo.");
             setIsModalOpen(true);
-
-            // (Opcional) revertir UI si quieres
-            // setIsSubmitted(false);
-            // setLocalDatos(datos);
         }
     };
 
@@ -312,30 +243,6 @@ export const useConfirmacionPamela = ({ params, datos }: ConfirmacionProps) => {
         setIsModalOpen(false);
         setIsModalConfirmationOpen(false)
     };
-
-    useEffect(() => {
-        if (datos?.hasKids === true) {
-            setHasKids(true);
-        } else {
-            setHasKids(false);
-        }
-    }, [datos?.hasKids]);
-    
-    useEffect(() => {
-        if (datos?.adultsNo > 0) {
-            setHasAdults(true);
-        } else {
-            setHasAdults(false);
-        }
-    }, [datos?.adultsNo]);
-
-    useEffect(() => {
-        if (datos?.hasConfirmed === true) {
-            setIsSubmitted(true);
-        } else {
-            setIsSubmitted(false);
-        }
-    }, [datos?.hasConfirmed]);
 
     return {
         hasKids,
@@ -358,7 +265,8 @@ export const useConfirmacionPamela = ({ params, datos }: ConfirmacionProps) => {
 }
 
 export const useConfirmacion2 = ({ params, datos }: ConfirmacionProps) => {
-    const [hasKids, setHasKids] = useState(false);
+    const normalizedCode = Array.isArray(params) ? (params[0] ?? "") : String(params ?? "");
+    const hasKids = datos?.hasKids === true;
     const [selectedOption, setSelectedOption] = useState("");
     const [selectedKidsOption, setSelectedKidsOption] = useState("")
     const [message, setMessage] = useState("");
@@ -366,25 +274,18 @@ export const useConfirmacion2 = ({ params, datos }: ConfirmacionProps) => {
     const [headerError, setHeaderError] = useState("");
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isModalConfirmationOpen, setIsModalConfirmationOpen] = useState(false);
-    const [isSubmitted, setIsSubmitted] = useState(false); // Nuevo estado para controlar si los datos han sido enviados
+    const [submittedForCode, setSubmittedForCode] = useState<string | null>(null);
+    const isSubmitted = datos?.hasConfirmed === true || submittedForCode === normalizedCode;
     const [localDatos, setLocalDatos] = useState(datos);
 
-    // ---- Se desactivo por que ya no se usaron los checkboxs ----
-    // const handleValueChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    //     setSelectedOption(e.target.value);
-    //     setError(""); // Limpiar el mensaje de error cuando se selecciona una opción
-    // };
-
-    // Función de manejo que se pasa como prop al hijo
     const handleSelectChange = (value: string) => {
-        setSelectedOption(value);  // Actualiza el valor seleccionado
+        setSelectedOption(value);
     };
 
     const handleSelectKidsChange = (value: string) => {
-        setSelectedKidsOption(value);  // Actualiza el valor seleccionado
+        setSelectedKidsOption(value);
     };
 
-    // const { width, height } = useWindowSize();
     const handleMessageChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
         setMessage(e.target.value);
     };
@@ -422,61 +323,39 @@ export const useConfirmacion2 = ({ params, datos }: ConfirmacionProps) => {
             return;
         }
 
-        // 4) Payload para backend
+        // 4) Payload para BFF interno
         const payload = {
             adultsNo,
             kidsNo,
             message,
-            // si tu backend deduce hasConfirmed, omítelo; si no:
-            hasConfirmed: total > 0,
         };
 
         try {
-            const token = process.env.NEXT_PUBLIC_TOKEN_ACCESS_API;
-            const urlApi = process.env.NEXT_PUBLIC_BACKEND_URL;
+            await axios.post(buildRsvpEndpoint(params), payload, {
+                timeout: 10_000,
+            });
 
-            // 5) **Actualiza UI al instante** (optimista)
-            setIsSubmitted(true);
+            // 5) Actualiza UI únicamente después de confirmar éxito del BFF (remediación DIAG-004)
+            setSubmittedForCode(normalizedCode);
             setLocalDatos(prev => ({
                 ...prev,
                 ...payload,
+                hasConfirmed: total > 0,
             }));
 
-            // modal según asista/no asista
             if (total > 0) {
-                setIsModalConfirmationOpen(true); // modal "¡confirmaste!"
+                setIsModalConfirmationOpen(true);
             } else {
-                // 0/0: no asiste → usa el modal de "lamentamos..."
                 setHeaderError("Lamentamos que no puedas asistir");
                 setError("Gracias por confirmarlo. Ojalá podamos coincidir en otra ocasión.");
                 setIsModalOpen(true);
             }
-
-            // 6) Llama al backend
-            await axios.post(
-                `${urlApi}/api/guests/confirm-assistance/${params}`,
-                payload,
-                {
-                    headers: {
-                        // según tu API tal vez requiere 'Bearer ':
-                        Authorization: `${token}`, // o `Bearer ${token}`
-                    },
-                }
-            );
-
-            // Si usas Server Components y quieres refrescar datos del server:
-            // router.refresh();
-
-        } catch (err) {
-            console.error("Error:", err);
-            // Reacción de error
+        } catch {
+            setSubmittedForCode(null);
+            setIsModalConfirmationOpen(false);
             setHeaderError("Ocurrió un error");
             setError("Ocurrió un error al enviar la confirmación. Intenta de nuevo.");
             setIsModalOpen(true);
-
-            // (Opcional) revertir UI si quieres
-            // setIsSubmitted(false);
-            // setLocalDatos(datos);
         }
     };
 
@@ -484,22 +363,6 @@ export const useConfirmacion2 = ({ params, datos }: ConfirmacionProps) => {
         setIsModalOpen(false);
         setIsModalConfirmationOpen(false)
     };
-
-    useEffect(() => {
-        if (datos?.hasKids === true) {
-            setHasKids(true);
-        } else {
-            setHasKids(false);
-        }
-    }, [datos?.hasKids]);
-
-    useEffect(() => {
-        if (datos?.hasConfirmed === true) {
-            setIsSubmitted(true);
-        } else {
-            setIsSubmitted(false);
-        }
-    }, [datos?.hasConfirmed]);
 
     return {
         hasKids,
@@ -520,11 +383,8 @@ export const useConfirmacion2 = ({ params, datos }: ConfirmacionProps) => {
     }
 }
 
-
-
-
 /**
- * Hook para obtener los datos del invitado.
+ * Hook para obtener los datos del invitado vía BFF (/api/rsvp/[code]).
  */
 interface UseConfirmacionAsistenciaProps {
     codeParam: ParamValue;
@@ -533,32 +393,26 @@ interface UseConfirmacionAsistenciaProps {
 export const useConfirmacionAsistencia = ({ codeParam }: UseConfirmacionAsistenciaProps) => {
     const [guestsData, setGuestsData] = useState<Guest | null>(null);
 
-    // ...existing code...
     useEffect(() => {
+        if (!codeParam) return;
+        const controller = new AbortController();
+        let active = true;
         const fetchData = async () => {
             try {
-                const token = process.env.NEXT_PUBLIC_TOKEN_ACCESS_API; // Ajusta el nombre si es diferente
-                const urlApi = process.env.NEXT_PUBLIC_BACKEND_URL; // Asegúrate de que esta URL sea correcta
-                //`${urlApi}/api/guests/${codeParam}`
-                const response = await axios.get(
-                    `${urlApi}/api/guests/${codeParam}`,
-                    {
-                        headers: {
-                            Authorization: `${token}`,
-                        },
-                    }
-                );
-                // Guardar la data en el estado
-                // Si tu response.data ya es un arreglo:
-                setGuestsData(response.data.data);
-                // Aquí puedes guardar la respuesta en el estado si lo necesitas
-            } catch{
-                //console.error("Error al obtener la confirmación:", error);
+                const response = await axios.get(buildRsvpEndpoint(codeParam), {
+                    timeout: 10_000,
+                    signal: controller.signal,
+                });
+                if (active) setGuestsData(response.data.data);
+            } catch {
+                // Mantiene guestsData en null si no existe, falla o se cancela
             }
         };
-        if (codeParam) {
-            fetchData();
-        }
+        fetchData();
+        return () => {
+            active = false;
+            controller.abort();
+        };
     }, [codeParam]);
 
     return {
@@ -570,32 +424,26 @@ export const useConfirmacionAsistencia = ({ codeParam }: UseConfirmacionAsistenc
 export const useConfirmacionAsistenciaPamela = ({ codeParam }: UseConfirmacionAsistenciaProps) => {
     const [guestsData, setGuestsData] = useState<Guest | null>(null);
 
-    // ...existing code...
     useEffect(() => {
+        if (!codeParam) return;
+        const controller = new AbortController();
+        let active = true;
         const fetchData = async () => {
             try {
-                const token = process.env.NEXT_PUBLIC_TOKEN_ACCESS_API; // Ajusta el nombre si es diferente
-                const urlApi = process.env.NEXT_PUBLIC_BACKEND_URL; // Asegúrate de que esta URL sea correcta
-                //`${urlApi}/api/guests/${codeParam}`
-                const response = await axios.get(
-                    `${urlApi}/api/guests/${codeParam}`,
-                    {
-                        headers: {
-                            Authorization: `${token}`,
-                        },
-                    }
-                );
-                // Guardar la data en el estado
-                // Si tu response.data ya es un arreglo:
-                setGuestsData(response.data.data);
-                // Aquí puedes guardar la respuesta en el estado si lo necesitas
-            } catch{
-                //console.error("Error al obtener la confirmación:", error);
+                const response = await axios.get(buildRsvpEndpoint(codeParam), {
+                    timeout: 10_000,
+                    signal: controller.signal,
+                });
+                if (active) setGuestsData(response.data.data);
+            } catch {
+                // Mantiene guestsData en null si no existe, falla o se cancela
             }
         };
-        if (codeParam) {
-            fetchData();
-        }
+        fetchData();
+        return () => {
+            active = false;
+            controller.abort();
+        };
     }, [codeParam]);
 
     return {
@@ -607,32 +455,26 @@ export const useConfirmacionAsistenciaPamela = ({ codeParam }: UseConfirmacionAs
 export const useDatosInvitadoWhatsapp = ({ codeParam }: UseConfirmacionAsistenciaProps) => {
     const [guestsData, setGuestsData] = useState<GuestWhatsapp | null>(null);
 
-    // ...existing code...
     useEffect(() => {
+        if (!codeParam) return;
+        const controller = new AbortController();
+        let active = true;
         const fetchData = async () => {
             try {
-                const token = process.env.NEXT_PUBLIC_TOKEN_ACCESS_API; // Ajusta el nombre si es diferente
-                const urlApi = process.env.NEXT_PUBLIC_BACKEND_URL; // Asegúrate de que esta URL sea correcta
-                //`${urlApi}/api/guests/${codeParam}`
-                const response = await axios.get(
-                    `${urlApi}/api/guests/${codeParam}`,
-                    {
-                        headers: {
-                            Authorization: `${token}`,
-                        },
-                    }
-                );
-                // Guardar la data en el estado
-                // Si tu response.data ya es un arreglo:
-                setGuestsData(response.data.data);
-                // Aquí puedes guardar la respuesta en el estado si lo necesitas
+                const response = await axios.get(buildRsvpEndpoint(codeParam), {
+                    timeout: 10_000,
+                    signal: controller.signal,
+                });
+                if (active) setGuestsData(response.data.data);
             } catch {
-                //console.error("Error al obtener la confirmación:", error);
+                // Mantiene guestsData en null si no existe, falla o se cancela
             }
         };
-        if (codeParam) {
-            fetchData();
-        }
+        fetchData();
+        return () => {
+            active = false;
+            controller.abort();
+        };
     }, [codeParam]);
 
     return {
@@ -640,4 +482,3 @@ export const useDatosInvitadoWhatsapp = ({ codeParam }: UseConfirmacionAsistenci
         guestsData
     }
 }
-

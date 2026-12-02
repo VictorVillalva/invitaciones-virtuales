@@ -2,10 +2,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useUser } from "@/context/UserContext";
+import { persistAdminSession, userDataSchema } from "@/lib/auth/session";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import Cookies from 'js-cookie';
 
 /** Components */
 import { Button } from "../ui/button";
@@ -41,26 +41,30 @@ export default function LoginForm() {
   const onSubmit = async (values: LoginData) => {
     try {
       const urlBase = process.env.NEXT_PUBLIC_BACKEND_URL;
-      const { data } = await axios.post(`${urlBase}/api/invitation/sign-in`, {
-        credentials: {
-          username: values.username,
-          password: values.password,
+      const { data } = await axios.post(
+        `${urlBase}/api/invitation/sign-in`,
+        {
+          credentials: {
+            username: values.username,
+            password: values.password,
+          },
         },
-      });
-      const userData = {
-        token: data.data.token,
-        uuid: data.data.uuid,
-        username: data.data.username,
-        honereeName: data.data.honereeName,
-        eventType: data.data.eventType,
-        eventDate: data.data.eventDate,
-        eventDeadLine: data.data.eventDeadLine,
-      };
+        { timeout: 10_000 }
+      );
+      const parsedUser = userDataSchema.safeParse(data?.data);
+      if (!parsedUser.success || !parsedUser.data.token) {
+        setError("root", {
+          type: "manual",
+          message: "Respuesta de autenticación inválida.",
+        });
+        return;
+      }
 
-      // Supón que el token viene en data.token
-      // El token está en data.data.token
-      Cookies.set("token", data.data.token, { expires: 7 });
-      localStorage.setItem("userData", JSON.stringify(userData));
+      const userData = {
+        ...parsedUser.data,
+        token: parsedUser.data.token,
+      };
+      persistAdminSession(userData);
       setUser(userData); // También en contexto para el uso inmediato
       router.push("administrador/dashboard");
     } catch {

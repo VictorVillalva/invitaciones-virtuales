@@ -1,9 +1,13 @@
 "use client";
 /** Components */
 import AppSidebarHeader from "@/components/components-admin/app-sidebar-header";
+import { columnasInvitados } from "@/components/components-admin/datatable/columns";
+import { DataTable } from "@/components/components-admin/datatable/datatable";
+import { useAdminGuests, type Invitado } from "@/hooks/useAdminGuests";
 /** Interfaces or Types */
 import { BreadcrumbItem } from "@/types";
-/** Consts */
+import React from "react";
+
 const breadcrumbs: BreadcrumbItem[] = [
   {
     title: "Lista Invitados",
@@ -11,50 +15,10 @@ const breadcrumbs: BreadcrumbItem[] = [
   },
 ];
 
-import { columnasInvitados } from "@/components/components-admin/datatable/columns";
-import { DataTable } from "@/components/components-admin/datatable/datatable";
-import api from "@/lib/api";
-import React, { useEffect, useState } from "react";
+export type { Invitado };
 
-export type Invitado = {
-  id: string;
-  name: string;
-  hasConfirmed: boolean;
-  invitationQty: number;
-  kidsNo: number;
-  adultsNo: number;
-  phoneNumber: string;
-  message: string;
-};
 export default function ListaInvitados() {
-  const [data, setData] = useState<Invitado[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    async function fetchData() {
-      const userDataStr = localStorage.getItem("userData");
-      let uuid = "";
-      if (userDataStr) {
-        const userData = JSON.parse(userDataStr);
-        uuid = userData.uuid;
-      }
-      if (!uuid) {
-        setLoading(false);
-        return; // No hay uuid, puedes mostrar un error o redirigir
-      }
-      try {
-        const res = await api.get(`/api/guests/invitation/${uuid}`);
-        const guestList = res.data.data.guestList; // <- Aquí están todos los invitados
-        setData(guestList); // ¡Esto es lo que pasas como prop!
-      } catch (error) {
-        console.error(error);
-        setData([]);
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchData();
-  }, []);
+  const { data, loading, accessDenied, errorMessage } = useAdminGuests();
 
   if (loading)
     return (
@@ -70,6 +34,14 @@ export default function ListaInvitados() {
           <h1 className="font-semibold text-3xl text-rabe-primary-600">Lista de Invitados</h1>
           <small className="text-muted-foreground">Revisa el estado de confirmacion y otros datos mas de todos tus invitados.</small>
         </div>
+        {(accessDenied || errorMessage) && (
+          <div
+            role="alert"
+            className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          >
+            {errorMessage}
+          </div>
+        )}
         <DataTable
           columns={columnasInvitados}
           data={data}
