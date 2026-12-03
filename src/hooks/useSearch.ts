@@ -1,7 +1,7 @@
 import { InputSearchProps } from "@/types";
 import { AxiosError } from "axios";
 import { useEffect, useRef, useState } from "react";
-import { z } from "zod";
+import { z } from "@/lib/validation/zod-config";
 
 const SEARCH_CACHE_PREFIX = "spotify_search_cache:";
 const CACHE_TTL_MS = 10 * 60 * 1000;

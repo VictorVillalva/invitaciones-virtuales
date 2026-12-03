@@ -28,15 +28,39 @@ test.describe("Línea base de regresión visual", () => {
         await mockExternalApis(page);
         await page.setViewportSize({ width: vp.width, height: vp.height });
         await page.goto(view.url);
-        await page.waitForLoadState("load");
-        await page.evaluate(async () => {
-          await document.fonts.ready;
-          await Promise.all(
-            Array.from(document.images).map((img) =>
-              img.complete ? img.decode().catch(() => {}) : Promise.resolve()
-            )
-          );
-        });
+        if (view.slug === "landing") {
+          await page.waitForLoadState("networkidle");
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+            const waitImages = Promise.all(
+              Array.from(document.images).map(async (img) => {
+                if (!img.complete && img.loading !== "lazy") {
+                  await new Promise<void>((resolve) => {
+                    img.addEventListener("load", () => resolve(), { once: true });
+                    img.addEventListener("error", () => resolve(), { once: true });
+                  });
+                }
+                if (img.complete) {
+                  await img.decode().catch(() => {});
+                }
+              })
+            );
+            await Promise.race([
+              waitImages,
+              new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+            ]);
+          });
+        } else {
+          await page.waitForLoadState("load");
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+            await Promise.all(
+              Array.from(document.images).map((img) =>
+                img.complete ? img.decode().catch(() => {}) : Promise.resolve()
+              )
+            );
+          });
+        }
 
         await expect(page).toHaveScreenshot(`${view.slug}__${vp.name}.png`, {
           animations: "disabled",
@@ -74,11 +98,15 @@ test.describe("Línea base de regresión visual", () => {
         await page.waitForLoadState("load");
         await page.evaluate(async () => {
           await document.fonts.ready;
-          await Promise.all(
+          const waitImages = Promise.all(
             Array.from(document.images).map((img) =>
               img.complete ? img.decode().catch(() => {}) : Promise.resolve()
             )
           );
+          await Promise.race([
+            waitImages,
+            new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+          ]);
         });
 
         await expect(page).toHaveScreenshot(

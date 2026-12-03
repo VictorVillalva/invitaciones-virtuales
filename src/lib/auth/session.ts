@@ -1,5 +1,5 @@
 import Cookies from "js-cookie";
-import { z } from "zod";
+import { z } from "@/lib/validation/zod-config";
 
 export const ADMIN_TOKEN_COOKIE = "token";
 export const ADMIN_USER_STORAGE_KEY = "userData";

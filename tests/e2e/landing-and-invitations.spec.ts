@@ -12,10 +12,10 @@ test.describe("Landing Page y Rutas de Invitaciones", () => {
     await page.goto("/");
     await page.waitForLoadState("load");
 
-    await expect(page.getByText("¡CELEBRA YA!")).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: /Celebra momentos únicos/i })
+      page.getByRole("heading", { name: /Invitaciones digitales que cobran vida/i })
     ).toBeVisible();
+    await expect(page.getByRole("tab", { name: "XV Años" })).toBeVisible();
 
     const hasOverflowDesktop = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth

@@ -101,11 +101,8 @@ test.describe("S4 — Cabeceras HTTP, CSP, privacidad y enlaces en build real", 
     }
 
     expect(jsErrors).toEqual([]);
-    // Ninguna violación en recursos de imágenes, fuentes, estilos, audio, conexiones ni frames
-    const nonEvalViolations = violations.filter(
-      (v) => !(v.directive.startsWith("script-src") && v.blockedURI === "eval")
-    );
-    expect(nonEvalViolations).toEqual([]);
+    // Ninguna violación CSP (incluyendo ausencia de eval gracias a Zod jitless)
+    expect(violations).toEqual([]);
 
     // Verifica que la política CSP aplicada bloquea activamente <object> (object-src 'none')
     await page.evaluate(() => {

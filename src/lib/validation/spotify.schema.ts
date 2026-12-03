@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/validation/zod-config";
 import type { SpotifySongs } from "@/types";
 
 export const spotifyEventSchema = z

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useUser } from "@/context/UserContext";
 import { persistAdminSession, userDataSchema } from "@/lib/auth/session";
 import { useForm } from "react-hook-form";
-import { z } from "zod";
+import { z } from "@/lib/validation/zod-config";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 /** Components */
